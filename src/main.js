@@ -9,7 +9,7 @@ const SEARCH_ENGINES = {
 const SELECTED_DATE_KEY = "apod-selected-date";
 const APOD_CACHE_PREFIX = "apod-cache-";
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-const BASE_URL = "https://api.nasa.gov/planetary/apod";
+const BASE_URL = "https://science.nasa.gov/wp-json/wp/v2/apod-basic";
 
 app.innerHTML = `
   <div id="bg"></div>
@@ -34,6 +34,7 @@ app.innerHTML = `
   </main>
 
   <div class="date-corner">
+    <button type="button" id="save-image" hidden>Save image</button>
     <input type="date" id="datepicker" />
   </div>
 `;
@@ -67,7 +68,9 @@ const searchForm = document.querySelector("#search-form");
 const searchInput = document.querySelector("#search-input");
 const engineSelect = document.querySelector("#engine-select");
 const datePicker = document.querySelector("#datepicker");
+const saveImageBtn = document.querySelector("#save-image");
 const savedDate = getSavedDate();
+let currentApod = null;
 
 const APOD_START_DATE = "1995-06-16";
 const todayStr = new Date().toISOString().split("T")[0];
@@ -76,7 +79,7 @@ yesterday.setDate(yesterday.getDate() - 1);
 const yesterdayStr = yesterday.toISOString().split("T")[0];
 datePicker.min = APOD_START_DATE;
 datePicker.max = todayStr;
-datePicker.value = savedDate || yesterdayStr;
+datePicker.value = savedDate || todayStr;
 
 
 
@@ -93,19 +96,26 @@ async function fetchAPOD(selectedDate = "") {
   titleEl.textContent = "Loading...";
   document.body.classList.add("bg-loading");
 
-  const dateParam = selectedDate ? `&date=${selectedDate}` : "";
-  const url = `${BASE_URL}?api_key=${API_KEY}&thumbs=true${dateParam}`;
+  const dateSegment = selectedDate
+    ? `/${selectedDate.replace(/-/g, "").slice(2)}`
+    : "?per_page=1";
+  const url = `${BASE_URL}${dateSegment}`;
 
   try {
     const response = await fetch(url);
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.msg || `Request failed, status: ${response.status}`);
+      throw new Error(data.message || data.msg || `Request failed, status: ${response.status}`);
     }
 
-    setCachedAPOD(dateKey, data);
-    renderAPOD(data);
+    const apod = Array.isArray(data) ? data[0] : data;
+    if (!apod) {
+      throw new Error("No APOD data returned");
+    }
+
+    setCachedAPOD(dateKey, apod);
+    renderAPOD(apod);
   } catch (error) {
     document.body.classList.remove("bg-loading");
     titleEl.textContent =  `Error Loading Image, ${error.message}`;
@@ -114,10 +124,13 @@ async function fetchAPOD(selectedDate = "") {
 }
 
 function renderAPOD(data) {
+  currentApod = data;
+  saveImageBtn.hidden = data.media_type !== "image";
+
   const imageUrl =
     data.media_type === "image"
-      ? data.url
-      : data.thumbnail_url || "";
+      ? data.hdurl || data.url
+      : data.hdurl || data.thumbnail_url || "";
 
   titleEl.textContent = data.title;
 
@@ -170,6 +183,33 @@ searchForm.addEventListener("submit", (e) => {
 datePicker.addEventListener("change", () => {
   saveSelectedDate(datePicker.value);
   fetchAPOD(datePicker.value);
+});
+
+saveImageBtn.addEventListener("click", async () => {
+  if (!currentApod || currentApod.media_type !== "image") return;
+  const imageUrl = currentApod.hdurl || currentApod.url;
+  if (!imageUrl) return;
+
+  const date = currentApod.date || datePicker.value;
+  const filename = `apod-${date}.jpg`;
+
+  try {
+    const response = await fetch(imageUrl);
+    if (!response.ok) {
+      throw new Error(`Request failed, status: ${response.status}`);
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(objectUrl);
+  } catch (error) {
+    console.log(error);
+  }
 });
 
 const shortcutsEl = document.querySelector("#shortcuts");
